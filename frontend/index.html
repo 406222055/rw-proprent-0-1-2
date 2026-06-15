@@ -20,6 +20,7 @@
           <button class="nav-item active" data-view="dashboard">总览</button>
           <button class="nav-item" data-view="props">道具库</button>
           <button class="nav-item" data-view="rentals">租赁单</button>
+          <button class="nav-item" data-view="reservations">预约排期</button>
           <button class="nav-item" data-view="returns">归还赔付</button>
         </nav>
       </aside>
@@ -30,7 +31,13 @@
             <h1>影视道具租赁与损耗赔付系统</h1>
             <p>从入库、租出、归还验损到赔付结算的一版闭环。</p>
           </div>
-          <button class="primary-action" id="refreshBtn">刷新数据</button>
+          <div class="topbar-actions">
+            <button class="icon-btn" id="notificationBtn">
+              <span class="icon-bell">🔔</span>
+              <span class="badge" id="notificationBadge" style="display:none">0</span>
+            </button>
+            <button class="primary-action" id="refreshBtn">刷新数据</button>
+          </div>
         </header>
 
         <section class="view active" id="dashboard">
@@ -121,6 +128,43 @@
           </div>
         </section>
 
+        <section class="view" id="reservations">
+          <div class="content-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>提交预约</h2>
+              </div>
+              <form id="reservationForm" class="form-grid">
+                <label>剧组名称<input name="crewName" required placeholder="北城夜戏剧组" /></label>
+                <label>联系人<input name="contactName" required placeholder="制片主任" /></label>
+                <label>联系电话<input name="contactPhone" required placeholder="13800000000" /></label>
+                <label>使用场景<input name="sceneName" required placeholder="咖啡馆内景" /></label>
+                <label>开始日期<input name="startDate" type="date" required /></label>
+                <label>结束日期<input name="endDate" type="date" required /></label>
+                <label class="wide">备注<input name="note" placeholder="取货窗口、运输要求或随单说明" /></label>
+                <div class="wide rental-picker">
+                  <div class="subhead">选择道具</div>
+                  <div id="reservationPropPicker" class="picker-grid"></div>
+                </div>
+                <button type="submit" class="primary-action wide">提交预约申请</button>
+              </form>
+            </section>
+            <section class="panel list-panel">
+              <div class="panel-head">
+                <h2>预约列表</h2>
+                <div class="tabs" id="reservationTabs">
+                  <button class="tab active" data-status="all">全部</button>
+                  <button class="tab" data-status="pending">待审核</button>
+                  <button class="tab" data-status="approved">已审核</button>
+                  <button class="tab" data-status="converted">已转单</button>
+                  <button class="tab" data-status="rejected">已拒绝</button>
+                </div>
+              </div>
+              <div id="reservationCards" class="reservation-list"></div>
+            </section>
+          </div>
+        </section>
+
         <section class="view" id="returns">
           <section class="panel">
             <div class="panel-head">
@@ -133,6 +177,28 @@
     </div>
 
     <div id="toast" class="toast" role="status"></div>
+
+    <div id="notificationPanel" class="notification-panel hidden">
+      <div class="panel-head">
+        <h3>待办通知</h3>
+        <button class="text-btn" id="markAllReadBtn">全部已读</button>
+      </div>
+      <div id="notificationList" class="notification-list"></div>
+    </div>
+
+    <div id="conflictModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="panel-head">
+          <h3>档期冲突详情</h3>
+          <button class="close-btn" id="closeConflictModal">&times;</button>
+        </div>
+        <div id="conflictDetails" class="conflict-details"></div>
+        <div class="modal-actions">
+          <button class="secondary-action" id="closeConflictBtn">知道了</button>
+        </div>
+      </div>
+    </div>
+
     <script src="./app.js" type="module"></script>
   </body>
 </html>

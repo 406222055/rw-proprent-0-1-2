@@ -7,7 +7,10 @@ const moneyFormatter = new Intl.NumberFormat('zh-CN', {
 const state = {
   props: [],
   rentals: [],
-  summary: {}
+  reservations: [],
+  notifications: [],
+  summary: {},
+  reservationTab: 'all'
 };
 
 const damageLabels = {
@@ -16,6 +19,14 @@ const damageLabels = {
   moderate: '中度损坏',
   severe: '严重损坏',
   lost: '丢失'
+};
+
+const reservationStatusLabels = {
+  pending: '待审核',
+  approved: '已审核',
+  converted: '已转单',
+  rejected: '已拒绝',
+  cancelled: '已取消'
 };
 
 const api = {
@@ -36,7 +47,9 @@ const api = {
 async function parseResponse(response) {
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(data.message || '请求失败');
+    const error = new Error(data.message || '请求失败');
+    error.details = data.details;
+    throw error;
   }
   return data;
 }
@@ -54,14 +67,18 @@ function toast(message) {
 }
 
 async function loadData() {
-  const [summary, props, rentals] = await Promise.all([
+  const [summary, props, rentals, reservations, notifications] = await Promise.all([
     api.get('/api/summary'),
     api.get('/api/props'),
-    api.get('/api/rentals')
+    api.get('/api/rentals'),
+    api.get('/api/reservations'),
+    api.get('/api/notifications')
   ]);
   state.summary = summary;
   state.props = props;
   state.rentals = rentals;
+  state.reservations = reservations;
+  state.notifications = notifications;
   renderAll();
 }
 
@@ -73,6 +90,9 @@ function renderAll() {
   renderRentalPicker();
   renderRentals();
   renderReturns();
+  renderReservationPicker();
+  renderReservations();
+  renderNotifications();
 }
 
 function renderSummary() {
@@ -80,6 +100,7 @@ function renderSummary() {
     ['道具种类', state.summary.propCount],
     ['可租库存', state.summary.availableUnits],
     ['租借中订单', state.summary.activeRentalCount],
+    ['待审核预约', state.summary.pendingReservationCount || 0],
     ['待收赔付', money(state.summary.compensationReceivable)]
   ];
   document.querySelector('#summaryCards').innerHTML = cards
@@ -231,6 +252,177 @@ function renderReturns() {
   });
 }
 
+function renderReservationPicker() {
+  const props = state.props;
+  document.querySelector('#reservationPropPicker').innerHTML = props.length
+    ? props
+        .map(
+          (prop) => `
+        <label class="picker-item">
+          <span>
+            <strong>${prop.name}</strong>
+            <span class="meta">${prop.code} · ${money(prop.dailyRate)}/天 · 总库存 ${prop.stockTotal}</span>
+          </span>
+          <input type="number" min="0" max="${prop.stockTotal}" value="0" data-prop-id="${prop.id}" />
+        </label>`
+        )
+        .join('')
+    : '<div class="empty">暂无道具</div>';
+}
+
+function renderReservations() {
+  const list = state.reservationTab === 'all'
+    ? state.reservations
+    : state.reservations.filter((r) => r.status === state.reservationTab);
+
+  document.querySelector('#reservationCards').innerHTML = list.length
+    ? list.map(renderReservationCard).join('')
+    : '<div class="empty">暂无预约记录</div>';
+
+  bindReservationActions();
+}
+
+function renderReservationCard(reservation) {
+  const statusClass = reservation.status === 'pending' ? 'warn'
+    : reservation.status === 'approved' ? 'success'
+    : reservation.status === 'converted' ? ''
+    : reservation.status === 'rejected' ? 'danger'
+    : '';
+
+  const actions = [];
+  if (reservation.status === 'pending') {
+    actions.push(`<button class="primary-action small" data-action="approve" data-id="${reservation.id}">审核通过</button>`);
+    actions.push(`<button class="secondary-action small" data-action="reject" data-id="${reservation.id}">拒绝</button>`);
+  }
+  if (reservation.status === 'approved') {
+    actions.push(`<button class="primary-action small" data-action="convert" data-id="${reservation.id}">转租赁单</button>`);
+  }
+  if (reservation.status === 'pending' || reservation.status === 'approved') {
+    actions.push(`<button class="text-btn small" data-action="cancel" data-id="${reservation.id}">取消</button>`);
+  }
+
+  return `
+    <article class="reservation-card" data-id="${reservation.id}">
+      <header>
+        <div>
+          <strong>${reservation.reservationNo}</strong>
+          <div class="meta">${reservation.crewName} · ${reservation.sceneName}</div>
+        </div>
+        <span class="tag ${statusClass}">${reservationStatusLabels[reservation.status]}</span>
+      </header>
+      <div class="line-list">
+        <span>使用日期：${reservation.startDate} 至 ${reservation.endDate}</span>
+        <span>${reservation.items.map((item) => `${item.propName} x${item.quantity}`).join('，')}</span>
+        <span>预计租金 <span class="money">${money(reservation.rentTotal)}</span>，押金 <span class="money">${money(reservation.depositTotal)}</span></span>
+        ${reservation.reviewNote ? `<span class="meta">审核意见：${reservation.reviewNote}</span>` : ''}
+      </div>
+      <div class="card-actions">
+        ${actions.join('')}
+      </div>
+    </article>`;
+}
+
+function bindReservationActions() {
+  document.querySelectorAll('[data-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.action;
+      const id = btn.dataset.id;
+      try {
+        if (action === 'approve') {
+          await api.post(`/api/reservations/${id}/approve`, {});
+          toast('预约已审核通过');
+        } else if (action === 'reject') {
+          const note = prompt('请输入拒绝原因：') || '';
+          await api.post(`/api/reservations/${id}/reject`, { reviewNote: note });
+          toast('预约已拒绝');
+        } else if (action === 'convert') {
+          if (!confirm('确定要将此预约转为正式租赁单吗？转单后将扣减库存。')) return;
+          await api.post(`/api/reservations/${id}/convert`);
+          toast('预约已转为租赁单，库存已占用');
+        } else if (action === 'cancel') {
+          if (!confirm('确定取消此预约吗？')) return;
+          await api.post(`/api/reservations/${id}/cancel`);
+          toast('预约已取消');
+        }
+        await loadData();
+      } catch (error) {
+        if (error.details && error.details.conflicts) {
+          showConflictModal(error.details.conflicts);
+        } else {
+          toast(error.message);
+        }
+      }
+    });
+  });
+}
+
+function renderNotifications() {
+  const unread = state.notifications.filter((n) => !n.read);
+  const badge = document.querySelector('#notificationBadge');
+  if (unread.length > 0) {
+    badge.style.display = 'flex';
+    badge.textContent = unread.length > 9 ? '9+' : unread.length;
+  } else {
+    badge.style.display = 'none';
+  }
+
+  const list = document.querySelector('#notificationList');
+  if (!state.notifications.length) {
+    list.innerHTML = '<div class="empty">暂无通知</div>';
+    return;
+  }
+
+  list.innerHTML = state.notifications
+    .map(
+      (n) => `
+      <div class="notification-item ${n.read ? 'read' : 'unread'}" data-id="${n.id}">
+        <div class="notif-content">
+          <strong>${n.type === 'waitlist' ? '⏰ 档期释放' : '📢 通知'}</strong>
+          <p>${n.message}</p>
+          <span class="meta">${new Date(n.createdAt).toLocaleString('zh-CN')}</span>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+function showConflictModal(conflicts) {
+  const html = conflicts
+    .map(
+      (c) => `
+    <div class="conflict-item">
+      <h4>${c.propName} <span class="tag danger">缺口 ${c.requested - c.available} 件</span></h4>
+      <p>总库存 ${c.total} 件，已占用 ${c.reserved} 件，可排 ${c.available} 件，申请 ${c.requested} 件</p>
+      <div class="conflict-sources">
+        <div class="subhead">冲突来源：</div>
+        ${c.conflictSources
+          .map(
+            (s) => `
+          <div class="conflict-source">
+            <span class="tag ${s.type === 'rental' ? 'warn' : 'info'}">${s.type === 'rental' ? '租赁单' : '预约单'}</span>
+            <span>${s.orderNo || s.reservationNo} - ${s.crewName}</span>
+            <span class="meta">${s.startDate} ~ ${s.endDate}，占 ${s.quantity} 件</span>
+          </div>`
+          )
+          .join('')}
+      </div>
+    </div>`
+    )
+    .join('');
+
+  document.querySelector('#conflictDetails').innerHTML = html;
+  document.querySelector('#conflictModal').classList.remove('hidden');
+}
+
+function hideConflictModal() {
+  document.querySelector('#conflictModal').classList.add('hidden');
+}
+
+function toggleNotificationPanel() {
+  const panel = document.querySelector('#notificationPanel');
+  panel.classList.toggle('hidden');
+}
+
 function bindNavigation() {
   document.querySelectorAll('.nav-item').forEach((button) => {
     button.addEventListener('click', () => {
@@ -238,6 +430,17 @@ function bindNavigation() {
       document.querySelectorAll('.view').forEach((view) => view.classList.remove('active'));
       button.classList.add('active');
       document.querySelector(`#${button.dataset.view}`).classList.add('active');
+    });
+  });
+}
+
+function bindReservationTabs() {
+  document.querySelectorAll('#reservationTabs .tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#reservationTabs .tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.reservationTab = btn.dataset.status;
+      renderReservations();
     });
   });
 }
@@ -269,6 +472,28 @@ async function handleRentalSubmit(event) {
   await loadData();
 }
 
+async function handleReservationSubmit(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const payload = formDataToObject(form);
+  payload.items = [...document.querySelectorAll('#reservationPropPicker input')]
+    .map((input) => ({ propId: input.dataset.propId, quantity: Number(input.value) }))
+    .filter((item) => item.quantity > 0);
+
+  try {
+    await api.post('/api/reservations', payload);
+    form.reset();
+    toast('预约已提交，请等待审核');
+    await loadData();
+  } catch (error) {
+    if (error.details && error.details.conflicts) {
+      showConflictModal(error.details.conflicts);
+    } else {
+      toast(error.message);
+    }
+  }
+}
+
 async function handleReturnSubmit(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -281,9 +506,19 @@ async function handleReturnSubmit(event) {
     }))
   };
 
-  await api.post(`/api/rentals/${form.dataset.rentalId}/return`, payload);
-  toast('归还已确认，赔付金额已计算');
+  const result = await api.post(`/api/rentals/${form.dataset.rentalId}/return`, payload);
+  if (result.notifications && result.notifications.length) {
+    toast(`归还已确认，有 ${result.notifications.length} 个预约档期已释放`);
+  } else {
+    toast('归还已确认，赔付金额已计算');
+  }
   await loadData();
+}
+
+async function handleMarkAllRead() {
+  await api.post('/api/notifications/read-all', {});
+  await loadData();
+  toast('已全部标记为已读');
 }
 
 function bindForms() {
@@ -294,8 +529,25 @@ function bindForms() {
   document.querySelector('#rentalForm').addEventListener('submit', (event) => {
     handleRentalSubmit(event).catch((error) => toast(error.message));
   });
+  document.querySelector('#reservationForm').addEventListener('submit', (event) => {
+    handleReservationSubmit(event).catch((error) => {
+      if (error.details && error.details.conflicts) {
+        showConflictModal(error.details.conflicts);
+      } else {
+        toast(error.message);
+      }
+    });
+  });
+  document.querySelector('#notificationBtn').addEventListener('click', toggleNotificationPanel);
+  document.querySelector('#markAllReadBtn').addEventListener('click', handleMarkAllRead);
+  document.querySelector('#closeConflictModal').addEventListener('click', hideConflictModal);
+  document.querySelector('#closeConflictBtn').addEventListener('click', hideConflictModal);
+  document.querySelector('#conflictModal').addEventListener('click', (e) => {
+    if (e.target.id === 'conflictModal') hideConflictModal();
+  });
 }
 
 bindNavigation();
 bindForms();
+bindReservationTabs();
 loadData().catch((error) => toast(error.message));

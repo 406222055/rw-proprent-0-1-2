@@ -117,6 +117,8 @@ function getSummary(store) {
   const pendingCompensations = store.rentals
     .filter((rental) => rental.status === 'returned' && rental.compensationTotal > rental.paidTotal)
     .reduce((sum, rental) => sum + rental.compensationTotal - rental.paidTotal, 0);
+  const pendingReservations = store.reservations.filter((r) => r.status === 'pending');
+  const approvedReservations = store.reservations.filter((r) => r.status === 'approved');
 
   return {
     propCount: store.props.length,
@@ -125,8 +127,324 @@ function getSummary(store) {
     returnedRentalCount: returnedRentals.length,
     rentReceivable: store.rentals.reduce((sum, rental) => sum + rental.rentTotal, 0),
     depositHeld: activeRentals.reduce((sum, rental) => sum + rental.depositTotal, 0),
-    compensationReceivable: pendingCompensations
+    compensationReceivable: pendingCompensations,
+    pendingReservationCount: pendingReservations.length,
+    approvedReservationCount: approvedReservations.length,
+    notificationCount: store.notifications.filter((n) => !n.read).length
   };
+}
+
+function datesOverlap(start1, end1, start2, end2) {
+  const s1 = new Date(`${start1}T00:00:00`).getTime();
+  const e1 = new Date(`${end1}T00:00:00`).getTime();
+  const s2 = new Date(`${start2}T00:00:00`).getTime();
+  const e2 = new Date(`${end2}T00:00:00`).getTime();
+  return s1 <= e2 && s2 <= e1;
+}
+
+function getReservedQuantity(store, propId, startDate, endDate, excludeReservationId = null) {
+  let reserved = 0;
+  const conflictSources = [];
+
+  for (const rental of store.rentals) {
+    if (rental.status !== 'rented') continue;
+    if (!datesOverlap(startDate, endDate, rental.startDate, rental.endDate)) continue;
+    const item = rental.items.find((i) => i.propId === propId);
+    if (item) {
+      reserved += item.quantity;
+      conflictSources.push({
+        type: 'rental',
+        id: rental.id,
+        orderNo: rental.orderNo,
+        crewName: rental.crewName,
+        startDate: rental.startDate,
+        endDate: rental.endDate,
+        quantity: item.quantity
+      });
+    }
+  }
+
+  for (const reservation of store.reservations) {
+    if (reservation.status !== 'approved') continue;
+    if (excludeReservationId && reservation.id === excludeReservationId) continue;
+    if (!datesOverlap(startDate, endDate, reservation.startDate, reservation.endDate)) continue;
+    const item = reservation.items.find((i) => i.propId === propId);
+    if (item) {
+      reserved += item.quantity;
+      conflictSources.push({
+        type: 'reservation',
+        id: reservation.id,
+        reservationNo: reservation.reservationNo,
+        crewName: reservation.crewName,
+        startDate: reservation.startDate,
+        endDate: reservation.endDate,
+        quantity: item.quantity
+      });
+    }
+  }
+
+  return { reserved, conflictSources };
+}
+
+function checkAvailability(store, propId, startDate, endDate, excludeReservationId = null) {
+  const prop = store.props.find((p) => p.id === propId);
+  if (!prop) return { available: 0, reserved: 0, conflictSources: [] };
+  const { reserved, conflictSources } = getReservedQuantity(store, propId, startDate, endDate, excludeReservationId);
+  return {
+    available: Math.max(0, prop.stockTotal - reserved),
+    reserved,
+    total: prop.stockTotal,
+    conflictSources
+  };
+}
+
+function enrichReservation(reservation, props) {
+  return {
+    ...reservation,
+    items: reservation.items.map((item) => ({
+      ...item,
+      prop: props.find((prop) => prop.id === item.propId) || null
+    }))
+  };
+}
+
+function createReservation(store, payload) {
+  const days = daysBetween(payload.startDate, payload.endDate);
+  const requestItems = Array.isArray(payload.items) ? payload.items : [];
+  if (!requestItems.length) {
+    throw badRequest('至少选择一个道具');
+  }
+
+  const reservation = {
+    id: makeId('resv'),
+    reservationNo: `RS${new Date().toISOString().slice(0, 10).replaceAll('-', '')}${String(store.reservations.length + 1).padStart(3, '0')}`,
+    crewName: requireText(payload, 'crewName'),
+    contactName: requireText(payload, 'contactName'),
+    contactPhone: requireText(payload, 'contactPhone'),
+    sceneName: requireText(payload, 'sceneName'),
+    startDate: requireText(payload, 'startDate'),
+    endDate: requireText(payload, 'endDate'),
+    status: 'pending',
+    rentTotal: 0,
+    depositTotal: 0,
+    note: String(payload.note || '').trim(),
+    createdAt: new Date().toISOString(),
+    reviewedAt: null,
+    reviewNote: '',
+    convertedRentalId: null,
+    items: []
+  };
+
+  const allConflicts = {};
+  let hasConflict = false;
+
+  for (const requestItem of requestItems) {
+    const prop = store.props.find((item) => item.id === requestItem.propId);
+    if (!prop) {
+      throw notFound('道具不存在');
+    }
+    const quantity = toNumber(requestItem.quantity, 'quantity');
+    if (quantity <= 0) {
+      throw badRequest('预约数量必须大于 0');
+    }
+
+    const availability = checkAvailability(store, prop.id, reservation.startDate, reservation.endDate);
+    if (availability.available < quantity) {
+      hasConflict = true;
+      allConflicts[prop.id] = {
+        propId: prop.id,
+        propName: prop.name,
+        requested: quantity,
+        available: availability.available,
+        reserved: availability.reserved,
+        total: availability.total,
+        conflictSources: availability.conflictSources
+      };
+    }
+
+    const rentAmount = prop.dailyRate * quantity * days;
+    const depositAmount = prop.deposit * quantity;
+
+    reservation.rentTotal += rentAmount;
+    reservation.depositTotal += depositAmount;
+    reservation.items.push({
+      id: makeId('item'),
+      propId: prop.id,
+      propName: prop.name,
+      quantity,
+      dailyRate: prop.dailyRate,
+      deposit: prop.deposit,
+      days,
+      rentAmount,
+      depositAmount
+    });
+  }
+
+  if (hasConflict) {
+    const error = badRequest('档期冲突，无法提交预约');
+    error.details = { conflicts: Object.values(allConflicts) };
+    throw error;
+  }
+
+  store.reservations.unshift(reservation);
+  return reservation;
+}
+
+function approveReservation(store, reservationId, payload = {}) {
+  const reservation = store.reservations.find((r) => r.id === reservationId);
+  if (!reservation) {
+    throw notFound('预约单不存在');
+  }
+  if (reservation.status !== 'pending') {
+    throw badRequest('只有待审核的预约可以审核');
+  }
+
+  const allConflicts = {};
+  let hasConflict = false;
+
+  for (const item of reservation.items) {
+    const availability = checkAvailability(store, item.propId, reservation.startDate, reservation.endDate, reservation.id);
+    if (availability.available < item.quantity) {
+      hasConflict = true;
+      allConflicts[item.propId] = {
+        propId: item.propId,
+        propName: item.propName,
+        requested: item.quantity,
+        available: availability.available,
+        reserved: availability.reserved,
+        total: availability.total,
+        conflictSources: availability.conflictSources
+      };
+    }
+  }
+
+  if (hasConflict) {
+    const error = badRequest('审核失败：档期发生冲突');
+    error.details = { conflicts: Object.values(allConflicts) };
+    throw error;
+  }
+
+  reservation.status = 'approved';
+  reservation.reviewedAt = new Date().toISOString();
+  reservation.reviewNote = String(payload.reviewNote || '').trim();
+  return reservation;
+}
+
+function rejectReservation(store, reservationId, payload = {}) {
+  const reservation = store.reservations.find((r) => r.id === reservationId);
+  if (!reservation) {
+    throw notFound('预约单不存在');
+  }
+  if (reservation.status !== 'pending') {
+    throw badRequest('只有待审核的预约可以拒绝');
+  }
+  reservation.status = 'rejected';
+  reservation.reviewedAt = new Date().toISOString();
+  reservation.reviewNote = String(payload.reviewNote || '').trim();
+  return reservation;
+}
+
+function convertReservation(store, reservationId) {
+  const reservation = store.reservations.find((r) => r.id === reservationId);
+  if (!reservation) {
+    throw notFound('预约单不存在');
+  }
+  if (reservation.status !== 'approved') {
+    throw badRequest('只有已审核通过的预约可以转租赁单');
+  }
+
+  const rental = {
+    id: makeId('rental'),
+    orderNo: `RO${new Date().toISOString().slice(0, 10).replaceAll('-', '')}${String(store.rentals.length + 1).padStart(3, '0')}`,
+    crewName: reservation.crewName,
+    contactName: reservation.contactName,
+    contactPhone: reservation.contactPhone,
+    sceneName: reservation.sceneName,
+    startDate: reservation.startDate,
+    endDate: reservation.endDate,
+    status: 'rented',
+    rentTotal: reservation.rentTotal,
+    depositTotal: reservation.depositTotal,
+    compensationTotal: 0,
+    paidTotal: 0,
+    note: reservation.note,
+    createdAt: new Date().toISOString(),
+    returnedAt: null,
+    items: [],
+    reservationId: reservation.id
+  };
+
+  for (const resItem of reservation.items) {
+    const prop = store.props.find((p) => p.id === resItem.propId);
+    if (prop) {
+      if (prop.stockAvailable < resItem.quantity) {
+        throw badRequest(`${prop.name} 可租库存不足，无法转单`);
+      }
+      prop.stockAvailable -= resItem.quantity;
+      prop.status = prop.stockAvailable > 0 ? 'available' : 'rented_out';
+    }
+    rental.items.push({
+      ...resItem,
+      id: makeId('item'),
+      returnCondition: '',
+      damageLevel: 'none',
+      compensationAmount: 0
+    });
+  }
+
+  reservation.status = 'converted';
+  reservation.convertedRentalId = rental.id;
+
+  store.rentals.unshift(rental);
+  return { rental, reservation };
+}
+
+function cancelReservation(store, reservationId) {
+  const reservation = store.reservations.find((r) => r.id === reservationId);
+  if (!reservation) {
+    throw notFound('预约单不存在');
+  }
+  if (reservation.status === 'converted') {
+    throw badRequest('已转租赁单的预约不能取消');
+  }
+  reservation.status = 'cancelled';
+  return reservation;
+}
+
+function checkAndNotifyWaitlist(store) {
+  const notifications = [];
+  const pendingReservations = store.reservations.filter((r) => r.status === 'pending');
+
+  for (const reservation of pendingReservations) {
+    let allAvailable = true;
+    for (const item of reservation.items) {
+      const availability = checkAvailability(store, item.propId, reservation.startDate, reservation.endDate, reservation.id);
+      if (availability.available < item.quantity) {
+        allAvailable = false;
+        break;
+      }
+    }
+    if (allAvailable) {
+      const existing = store.notifications.find(
+        (n) => n.type === 'waitlist' && n.reservationId === reservation.id && !n.read
+      );
+      if (!existing) {
+        const notification = {
+          id: makeId('notif'),
+          type: 'waitlist',
+          reservationId: reservation.id,
+          reservationNo: reservation.reservationNo,
+          crewName: reservation.crewName,
+          message: `预约 ${reservation.reservationNo}（${reservation.crewName}）档期已释放，可安排审核`,
+          read: false,
+          createdAt: new Date().toISOString()
+        };
+        store.notifications.unshift(notification);
+        notifications.push(notification);
+      }
+    }
+  }
+  return notifications;
 }
 
 function createProp(store, payload) {
@@ -267,7 +585,10 @@ function returnRental(store, rentalId, payload) {
   rental.compensationTotal = compensationTotal;
   rental.paidTotal = toNumber(payload.paidTotal || 0, 'paidTotal');
   rental.returnedAt = new Date().toISOString();
-  return rental;
+
+  const notifications = checkAndNotifyWaitlist(store);
+
+  return { rental, notifications };
 }
 
 async function handleApi(req, res, pathname) {
@@ -299,9 +620,85 @@ async function handleApi(req, res, pathname) {
 
   const returnMatch = pathname.match(/^\/api\/rentals\/([^/]+)\/return$/);
   if (method === 'POST' && returnMatch) {
-    const rental = returnRental(store, returnMatch[1], await readBody(req));
+    const result = returnRental(store, returnMatch[1], await readBody(req));
     await writeStore(store);
-    return sendJson(res, 200, enrichRental(rental, store.props));
+    return sendJson(res, 200, {
+      rental: enrichRental(result.rental, store.props),
+      notifications: result.notifications
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/reservations') {
+    return sendJson(res, 200, store.reservations.map((r) => enrichReservation(r, store.props)));
+  }
+  if (method === 'POST' && pathname === '/api/reservations') {
+    const reservation = createReservation(store, await readBody(req));
+    await writeStore(store);
+    return sendJson(res, 201, enrichReservation(reservation, store.props));
+  }
+
+  const approveMatch = pathname.match(/^\/api\/reservations\/([^/]+)\/approve$/);
+  if (method === 'POST' && approveMatch) {
+    const reservation = approveReservation(store, approveMatch[1], await readBody(req));
+    await writeStore(store);
+    return sendJson(res, 200, enrichReservation(reservation, store.props));
+  }
+
+  const rejectMatch = pathname.match(/^\/api\/reservations\/([^/]+)\/reject$/);
+  if (method === 'POST' && rejectMatch) {
+    const reservation = rejectReservation(store, rejectMatch[1], await readBody(req));
+    await writeStore(store);
+    return sendJson(res, 200, enrichReservation(reservation, store.props));
+  }
+
+  const convertMatch = pathname.match(/^\/api\/reservations\/([^/]+)\/convert$/);
+  if (method === 'POST' && convertMatch) {
+    const result = convertReservation(store, convertMatch[1]);
+    await writeStore(store);
+    return sendJson(res, 200, {
+      rental: enrichRental(result.rental, store.props),
+      reservation: enrichReservation(result.reservation, store.props)
+    });
+  }
+
+  const cancelMatch = pathname.match(/^\/api\/reservations\/([^/]+)\/cancel$/);
+  if (method === 'POST' && cancelMatch) {
+    const reservation = cancelReservation(store, cancelMatch[1]);
+    await writeStore(store);
+    return sendJson(res, 200, enrichReservation(reservation, store.props));
+  }
+
+  const availMatch = pathname.match(/^\/api\/props\/([^/]+)\/availability$/);
+  if (method === 'GET' && availMatch) {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const startDate = url.searchParams.get('startDate');
+    const endDate = url.searchParams.get('endDate');
+    if (!startDate || !endDate) {
+      throw badRequest('请提供 startDate 和 endDate 参数');
+    }
+    const availability = checkAvailability(store, availMatch[1], startDate, endDate);
+    return sendJson(res, 200, availability);
+  }
+
+  if (method === 'GET' && pathname === '/api/notifications') {
+    return sendJson(res, 200, store.notifications);
+  }
+
+  const notifReadMatch = pathname.match(/^\/api\/notifications\/([^/]+)\/read$/);
+  if (method === 'POST' && notifReadMatch) {
+    const notification = store.notifications.find((n) => n.id === notifReadMatch[1]);
+    if (!notification) {
+      throw notFound('通知不存在');
+    }
+    notification.read = true;
+    await writeStore(store);
+    return sendJson(res, 200, notification);
+  }
+
+  if (method === 'POST' && pathname === '/api/notifications/read-all') {
+    store.notifications.forEach((n) => (n.read = true));
+    await writeStore(store);
+    return sendJson(res, 200, { ok: true });
   }
 
   throw notFound('接口不存在');
