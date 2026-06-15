@@ -284,8 +284,7 @@ function renderReservations() {
 
 function renderReservationCard(reservation) {
   const statusClass = reservation.status === 'pending' ? 'warn'
-    : reservation.status === 'approved' ? 'success'
-    : reservation.status === 'converted' ? ''
+    : reservation.status === 'converted' ? 'success'
     : reservation.status === 'rejected' ? 'danger'
     : '';
 
@@ -294,11 +293,11 @@ function renderReservationCard(reservation) {
     actions.push(`<button class="primary-action small" data-action="approve" data-id="${reservation.id}">审核通过</button>`);
     actions.push(`<button class="secondary-action small" data-action="reject" data-id="${reservation.id}">拒绝</button>`);
   }
-  if (reservation.status === 'approved') {
-    actions.push(`<button class="primary-action small" data-action="convert" data-id="${reservation.id}">转租赁单</button>`);
-  }
-  if (reservation.status === 'pending' || reservation.status === 'approved') {
+  if (reservation.status === 'pending') {
     actions.push(`<button class="text-btn small" data-action="cancel" data-id="${reservation.id}">取消</button>`);
+  }
+  if (reservation.status === 'converted' && reservation.convertedRentalId) {
+    actions.push(`<span class="meta">已生成租赁单</span>`);
   }
 
   return `
@@ -329,16 +328,13 @@ function bindReservationActions() {
       const id = btn.dataset.id;
       try {
         if (action === 'approve') {
-          await api.post(`/api/reservations/${id}/approve`, {});
-          toast('预约已审核通过');
+          if (!confirm('审核通过后将自动生成正式租赁单并扣减库存，确定继续吗？')) return;
+          const result = await api.post(`/api/reservations/${id}/approve`, {});
+          toast(`审核通过，已生成租赁单 ${result.rental.orderNo}`);
         } else if (action === 'reject') {
           const note = prompt('请输入拒绝原因：') || '';
           await api.post(`/api/reservations/${id}/reject`, { reviewNote: note });
           toast('预约已拒绝');
-        } else if (action === 'convert') {
-          if (!confirm('确定要将此预约转为正式租赁单吗？转单后将扣减库存。')) return;
-          await api.post(`/api/reservations/${id}/convert`);
-          toast('预约已转为租赁单，库存已占用');
         } else if (action === 'cancel') {
           if (!confirm('确定取消此预约吗？')) return;
           await api.post(`/api/reservations/${id}/cancel`);
@@ -348,6 +344,8 @@ function bindReservationActions() {
       } catch (error) {
         if (error.details && error.details.conflicts) {
           showConflictModal(error.details.conflicts);
+        } else if (error.details && error.details.shortages) {
+          showShortageModal(error.details.shortages);
         } else {
           toast(error.message);
         }
@@ -411,11 +409,31 @@ function showConflictModal(conflicts) {
     .join('');
 
   document.querySelector('#conflictDetails').innerHTML = html;
+  document.querySelector('#conflictModal h3').textContent = '档期冲突详情';
   document.querySelector('#conflictModal').classList.remove('hidden');
 }
 
 function hideConflictModal() {
   document.querySelector('#conflictModal').classList.add('hidden');
+  document.querySelector('#conflictModal h3').textContent = '档期冲突详情';
+}
+
+function showShortageModal(shortages) {
+  const html = shortages
+    .map(
+      (s) => `
+    <div class="conflict-item">
+      <h4>${s.propName} <span class="tag danger">库存不足</span></h4>
+      <p>总库存 ${s.stockTotal} 件，当前可租 ${s.stockAvailable} 件，申请 ${s.requested} 件</p>
+      <p class="meta">${s.reason}</p>
+      <p class="meta">请先归还相关租赁单或调整预约数量后再审核。</p>
+    </div>`
+    )
+    .join('');
+
+  document.querySelector('#conflictDetails').innerHTML = html;
+  document.querySelector('#conflictModal h3').textContent = '库存不足，无法审核';
+  document.querySelector('#conflictModal').classList.remove('hidden');
 }
 
 function toggleNotificationPanel() {

@@ -324,10 +324,71 @@ function approveReservation(store, reservationId, payload = {}) {
     throw error;
   }
 
-  reservation.status = 'approved';
+  const stockShortages = [];
+  for (const item of reservation.items) {
+    const prop = store.props.find((p) => p.id === item.propId);
+    if (prop && prop.stockAvailable < item.quantity) {
+      stockShortages.push({
+        propId: item.propId,
+        propName: item.propName,
+        requested: item.quantity,
+        stockAvailable: prop.stockAvailable,
+        stockTotal: prop.stockTotal,
+        reason: `${prop.name} 当前可租库存不足，需要 ${item.quantity} 件，实际可租 ${prop.stockAvailable} 件`
+      });
+    }
+  }
+
+  if (stockShortages.length) {
+    const error = badRequest('审核失败：当前可租库存不足');
+    error.details = { shortages: stockShortages };
+    throw error;
+  }
+
+  const rental = {
+    id: makeId('rental'),
+    orderNo: `RO${new Date().toISOString().slice(0, 10).replaceAll('-', '')}${String(store.rentals.length + 1).padStart(3, '0')}`,
+    crewName: reservation.crewName,
+    contactName: reservation.contactName,
+    contactPhone: reservation.contactPhone,
+    sceneName: reservation.sceneName,
+    startDate: reservation.startDate,
+    endDate: reservation.endDate,
+    status: 'rented',
+    rentTotal: reservation.rentTotal,
+    depositTotal: reservation.depositTotal,
+    compensationTotal: 0,
+    paidTotal: 0,
+    note: reservation.note,
+    createdAt: new Date().toISOString(),
+    returnedAt: null,
+    items: [],
+    reservationId: reservation.id
+  };
+
+  for (const resItem of reservation.items) {
+    const prop = store.props.find((p) => p.id === resItem.propId);
+    if (prop) {
+      prop.stockAvailable -= resItem.quantity;
+      prop.status = prop.stockAvailable > 0 ? 'available' : 'rented_out';
+    }
+    rental.items.push({
+      ...resItem,
+      id: makeId('item'),
+      returnCondition: '',
+      damageLevel: 'none',
+      compensationAmount: 0
+    });
+  }
+
+  reservation.status = 'converted';
   reservation.reviewedAt = new Date().toISOString();
   reservation.reviewNote = String(payload.reviewNote || '').trim();
-  return reservation;
+  reservation.convertedRentalId = rental.id;
+
+  store.rentals.unshift(rental);
+
+  return { rental, reservation };
 }
 
 function rejectReservation(store, reservationId, payload = {}) {
@@ -639,9 +700,12 @@ async function handleApi(req, res, pathname) {
 
   const approveMatch = pathname.match(/^\/api\/reservations\/([^/]+)\/approve$/);
   if (method === 'POST' && approveMatch) {
-    const reservation = approveReservation(store, approveMatch[1], await readBody(req));
+    const result = approveReservation(store, approveMatch[1], await readBody(req));
     await writeStore(store);
-    return sendJson(res, 200, enrichReservation(reservation, store.props));
+    return sendJson(res, 200, {
+      rental: enrichRental(result.rental, store.props),
+      reservation: enrichReservation(result.reservation, store.props)
+    });
   }
 
   const rejectMatch = pathname.match(/^\/api\/reservations\/([^/]+)\/reject$/);

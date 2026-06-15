@@ -1,5 +1,99 @@
 {
-  "reservations": [],
+  "reservations": [
+    {
+      "id": "resv-mqevmxw8-wt892r",
+      "reservationNo": "RS20260615003",
+      "crewName": "库存不足测试剧组",
+      "contactName": "赵导",
+      "contactPhone": "13600000004",
+      "sceneName": "库存不足测试场景",
+      "startDate": "2026-07-10",
+      "endDate": "2026-07-15",
+      "status": "pending",
+      "rentTotal": 3120,
+      "depositTotal": 4000,
+      "note": "",
+      "createdAt": "2026-06-15T07:13:35.768Z",
+      "reviewedAt": null,
+      "reviewNote": "",
+      "convertedRentalId": null,
+      "items": [
+        {
+          "id": "item-mqevmxw8-yuclye",
+          "propId": "prop-camera-01",
+          "propName": "复古手持摄影机",
+          "quantity": 2,
+          "dailyRate": 260,
+          "deposit": 2000,
+          "days": 6,
+          "rentAmount": 3120,
+          "depositAmount": 4000
+        }
+      ]
+    },
+    {
+      "id": "resv-mqevmxvz-xcnjdp",
+      "reservationNo": "RS20260615002",
+      "crewName": "待审核预约剧组",
+      "contactName": "王主任",
+      "contactPhone": "13700000003",
+      "sceneName": "待审核场景",
+      "startDate": "2026-07-10",
+      "endDate": "2026-07-15",
+      "status": "pending",
+      "rentTotal": 1560,
+      "depositTotal": 2000,
+      "note": "",
+      "createdAt": "2026-06-15T07:13:35.759Z",
+      "reviewedAt": null,
+      "reviewNote": "",
+      "convertedRentalId": null,
+      "items": [
+        {
+          "id": "item-mqevmxvz-6s8vxn",
+          "propId": "prop-camera-01",
+          "propName": "复古手持摄影机",
+          "quantity": 1,
+          "dailyRate": 260,
+          "deposit": 2000,
+          "days": 6,
+          "rentAmount": 1560,
+          "depositAmount": 2000
+        }
+      ]
+    },
+    {
+      "id": "resv-mqevmc53-xe519p",
+      "reservationNo": "RS20260615001",
+      "crewName": "测试剧组",
+      "contactName": "张主任",
+      "contactPhone": "13800000001",
+      "sceneName": "测试场景",
+      "startDate": "2026-07-01",
+      "endDate": "2026-07-05",
+      "status": "converted",
+      "rentTotal": 1300,
+      "depositTotal": 2000,
+      "note": "",
+      "createdAt": "2026-06-15T07:13:07.575Z",
+      "reviewedAt": "2026-06-15T07:13:07.579Z",
+      "reviewNote": "",
+      "convertedRentalId": "rental-mqevmc57-djt30r",
+      "items": [
+        {
+          "id": "item-mqevmc53-erostd",
+          "propId": "prop-camera-01",
+          "propName": "复古手持摄影机",
+          "quantity": 1,
+          "dailyRate": 260,
+          "deposit": 2000,
+          "days": 5,
+          "rentAmount": 1300,
+          "depositAmount": 2000
+        }
+      ]
+    }
+  ],
   "notifications": [],
   "props": [
     {
@@ -11,9 +105,9 @@
       "dailyRate": 260,
       "deposit": 2000,
       "stockTotal": 2,
-      "stockAvailable": 2,
+      "stockAvailable": 0,
       "conditionNote": "外壳做旧，镜头盖可拆",
-      "status": "available",
+      "status": "rented_out",
       "createdAt": "2026-06-15T00:00:00.000Z"
     },
     {
@@ -45,5 +139,75 @@
       "createdAt": "2026-06-15T00:00:00.000Z"
     }
   ],
-  "rentals": []
+  "rentals": [
+    {
+      "id": "rental-mqevmxvh-hzqr7i",
+      "orderNo": "RO20260615002",
+      "crewName": "直接租赁剧组",
+      "contactName": "李制片",
+      "contactPhone": "13900000002",
+      "sceneName": "直接开单场景",
+      "startDate": "2026-06-20",
+      "endDate": "2026-06-30",
+      "status": "rented",
+      "rentTotal": 2860,
+      "depositTotal": 2000,
+      "compensationTotal": 0,
+      "paidTotal": 0,
+      "note": "",
+      "createdAt": "2026-06-15T07:13:35.741Z",
+      "returnedAt": null,
+      "items": [
+        {
+          "id": "item-mqevmxvh-bkbwxk",
+          "propId": "prop-camera-01",
+          "propName": "复古手持摄影机",
+          "quantity": 1,
+          "dailyRate": 260,
+          "deposit": 2000,
+          "days": 11,
+          "rentAmount": 2860,
+          "depositAmount": 2000,
+          "returnCondition": "",
+          "damageLevel": "none",
+          "compensationAmount": 0
+        }
+      ]
+    },
+    {
+      "id": "rental-mqevmc57-djt30r",
+      "orderNo": "RO20260615001",
+      "crewName": "测试剧组",
+      "contactName": "张主任",
+      "contactPhone": "13800000001",
+      "sceneName": "测试场景",
+      "startDate": "2026-07-01",
+      "endDate": "2026-07-05",
+      "status": "rented",
+      "rentTotal": 1300,
+      "depositTotal": 2000,
+      "compensationTotal": 0,
+      "paidTotal": 0,
+      "note": "",
+      "createdAt": "2026-06-15T07:13:07.579Z",
+      "returnedAt": null,
+      "items": [
+        {
+          "id": "item-mqevmc57-ydfp6y",
+          "propId": "prop-camera-01",
+          "propName": "复古手持摄影机",
+          "quantity": 1,
+          "dailyRate": 260,
+          "deposit": 2000,
+          "days": 5,
+          "rentAmount": 1300,
+          "depositAmount": 2000,
+          "returnCondition": "",
+          "damageLevel": "none",
+          "compensationAmount": 0
+        }
+      ],
+      "reservationId": "resv-mqevmc53-xe519p"
+    }
+  ]
 }
